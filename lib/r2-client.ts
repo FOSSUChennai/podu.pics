@@ -18,16 +18,21 @@ export interface PresignedUpload {
 
 export async function generatePresignedUpload(
   key: string,
-  contentType: string
+  contentType: string,
+  size: number
 ): Promise<PresignedUpload> {
   const command = new PutObjectCommand({
     Bucket: process.env.R2_BUCKET_NAME!,
     Key: key,
     ContentType: contentType,
+    ContentLength: size,
     CacheControl: 'public, max-age=31536000, immutable',
   });
 
-  const uploadUrl = await getSignedUrl(r2Client, command, { expiresIn: 60 });
+  const uploadUrl = await getSignedUrl(r2Client, command, {
+    expiresIn: 60,
+    signableHeaders: new Set(['host', 'content-type', 'content-length']),
+  });
   const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
 
   return {
@@ -49,10 +54,7 @@ export async function getFromR2(key: string) {
     throw new Error('Image not found');
   }
 
-  const buffer = Buffer.from(await response.Body.transformToByteArray());
-  const contentType = response.ContentType || 'image/jpeg';
-
-  return { buffer, contentType };
+  return { body: response.Body.transformToWebStream(), size: response.ContentLength };
 }
 
 export default r2Client;

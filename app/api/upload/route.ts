@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { nanoid } from 'nanoid';
+import { ALLOWED_TYPES } from '@/lib/image-types';
 import { generatePresignedUpload } from '@/lib/r2-client';
 
-const ALLOWED_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp'];
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
+
+export function GET() {
+  return new NextResponse(null, { status: 204 });
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -21,6 +25,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (!Number.isInteger(size) || size <= 0) {
+      return NextResponse.json({ error: 'A valid file size is required' }, { status: 400 });
+    }
+
     if (size > MAX_FILE_SIZE) {
       return NextResponse.json(
         { error: 'File too large. Maximum size is 10MB.' },
@@ -29,7 +37,7 @@ export async function POST(request: NextRequest) {
     }
 
     const key = nanoid(10);
-    const presigned = await generatePresignedUpload(key, contentType);
+    const presigned = await generatePresignedUpload(key, contentType, size);
 
     return NextResponse.json({
       success: true,

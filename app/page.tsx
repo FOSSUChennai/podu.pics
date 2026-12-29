@@ -6,6 +6,11 @@ import { useState, useEffect } from "react";
 import toast, { Toaster } from 'react-hot-toast';
 import Link from "next/link";
 import Script from "next/script";
+import { detectImageType, HEAD_SIZE } from "@/lib/image-types";
+
+const warmUpServer = () => {
+  fetch('/api/upload').catch(() => {});
+};
 
 export default function Home() {
   const [dragActive, setDragActive] = useState(false);
@@ -25,6 +30,7 @@ export default function Home() {
     e.preventDefault();
     e.stopPropagation();
     if (e.type === "dragenter" || e.type === "dragover") {
+      if (!dragActive) warmUpServer();
       setDragActive(true);
     } else if (e.type === "dragleave") {
       setDragActive(false);
@@ -36,11 +42,18 @@ export default function Home() {
     setUploadedUrl(null);
 
     try {
+      const head = await file.slice(0, HEAD_SIZE).arrayBuffer();
+      const contentType = detectImageType(new Uint8Array(head));
+
+      if (!contentType) {
+        throw new Error('This file is not a valid JPG, PNG, GIF, or WebP image.');
+      }
+
       const metadataResponse = await fetch('/api/upload', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          contentType: file.type,
+          contentType,
           size: file.size,
         }),
       });
@@ -53,7 +66,7 @@ export default function Home() {
 
       const uploadResponse = await fetch(metadata.uploadUrl, {
         method: 'PUT',
-        headers: { 'Content-Type': file.type },
+        headers: { 'Content-Type': contentType },
         body: file,
       });
 
@@ -197,6 +210,7 @@ export default function Home() {
                 id="file-upload"
                 className="hidden"
                 onChange={handleChange}
+                onClick={warmUpServer}
                 accept="image/*"
                 disabled={uploading}
               />

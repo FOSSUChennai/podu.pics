@@ -265,6 +265,7 @@ export default function Home() {
           Developed with love by Justin and Hari
            <br />
            <Link href="/foss" className="text-white/60 underline font-light italic text-md hover:text-white/80 transition-colors">Using awesome <span className="font-bold">FOSS</span> tools</Link>
+           <Link href="/report" className="ml-5 text-white underline font-normal text-md hover:text-white/80 transition-colors">Report an image</Link>
         </p>
       </footer>
 

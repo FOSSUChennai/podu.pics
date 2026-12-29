@@ -56,6 +56,19 @@ cp .env.example .env
 
 You'll need a Cloudflare R2 bucket (S3-compatible) — the free tier is enough for local development. You'll need your account ID, access key ID, secret access key, and bucket name from your Cloudflare dashboard.
 
+To receive reports from the **Report an image** page:
+
+- Create a [Resend](https://resend.com) account, verify your domain, and set `RESEND_API_KEY`, `REPORT_EMAIL_FROM` and `REPORT_EMAIL_TO` (separate several addresses with commas).
+- Set `REPORT_SECRET` to a long random string, for example from `openssl rand -base64 32`. It signs the review links, so changing it breaks the ones already sent.
+- Images that are taken down move to `temp/`. Delete them after a day with a lifecycle rule:
+
+  ```bash
+  npx wrangler r2 bucket lifecycle add your_bucket_name expire-temp temp/ --expire-days 1
+  ```
+
+- Keep public access to the bucket off. Otherwise images that are hidden or taken down can still be opened at its public address.
+- Add a rate limiting rule for `/api/report`, so nobody can flood you with reports.
+
 Then run the development server:
 
 ```bash

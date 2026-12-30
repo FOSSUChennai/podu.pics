@@ -30,6 +30,7 @@ export default async function ReviewPage({
 
   const [state, report] = await Promise.all([findImage(id), getReport(id)]);
   const isChild = report?.reason === 'child';
+  const wasKept = report?.open ? report.kept : report?.keptBefore;
 
   return (
     <div className="min-h-dvh bg-black text-white font-sans flex justify-center md:items-center px-6 py-8">
@@ -39,7 +40,8 @@ export default async function ReviewPage({
           token={token}
           name={`${new URL(appUrl()).host}/${id}`}
           state={state}
-          restoreTo={isChild && !report.kept ? 'held' : 'live'}
+          restoreTo={isChild && !wasKept ? 'held' : 'live'}
+          decided={state === 'removed' || (state === 'live' && !report.open)}
           isChild={isChild}
           reason={REASONS[report.reason]}
           note={report.note}

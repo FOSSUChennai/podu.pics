@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { imageResponse } from '@/lib/image-response';
 import { findImage, imagePath, isImageKey, isImageState, moveImage } from '@/lib/r2-client';
-import { getReport, isReviewToken, saveReport } from '@/lib/reports';
+import { isReviewToken, updateReport } from '@/lib/reports';
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -41,14 +41,12 @@ export async function POST(request: NextRequest, context: Context) {
 
     await moveImage(image.id, image.state, to);
 
-    const report = await getReport(image.id);
-    if (report) {
-      await saveReport(image.id, {
-        ...report,
-        open: undo,
-        kept: image.state === 'removed' || to === 'removed' ? report.kept : !undo,
-      });
-    }
+    await updateReport(image.id, (report) => {
+      if (!report) return null;
+      const keptBefore = report.open ? report.kept : report.keptBefore;
+      if (undo) return { ...report, open: true, kept: keptBefore };
+      return { ...report, open: false, kept: to === 'live' || report.kept, keptBefore };
+    });
 
     return NextResponse.json({ success: true });
   } catch (error) {

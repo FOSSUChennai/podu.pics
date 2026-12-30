@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { setTimeout } from 'node:timers/promises';
+import { GetObjectCommand, PutObjectCommand, type S3ServiceException } from '@aws-sdk/client-s3';
 import r2Client, { appUrl, isImageKey } from '@/lib/r2-client';
 import type { Reason } from '@/lib/report-reasons';
 
@@ -10,31 +11,54 @@ export interface Report {
   reportedAt: string;
   open: boolean;
   kept: boolean;
+  keptBefore: boolean;
+  emailed: boolean;
+  emailStartedAt: number;
 }
+
+const MAX_WRITE_ATTEMPTS = 10;
 
 const reportPath = (key: string) => `reports/${key}.json`;
 
-export async function getReport(key: string): Promise<Report | null> {
+async function readReport(key: string): Promise<{ report: Report | null; etag?: string }> {
   try {
-    const { Body } = await r2Client.send(
+    const { Body, ETag } = await r2Client.send(
       new GetObjectCommand({ Bucket: process.env.R2_BUCKET_NAME!, Key: reportPath(key) })
     );
-    return Body ? JSON.parse(await Body.transformToString()) : null;
+    return { report: Body ? JSON.parse(await Body.transformToString()) : null, etag: ETag };
   } catch (error) {
-    if ((error as Error).name === 'NoSuchKey') return null;
+    if ((error as Error).name === 'NoSuchKey') return { report: null };
     throw error;
   }
 }
 
-export async function saveReport(key: string, report: Report) {
-  await r2Client.send(
-    new PutObjectCommand({
-      Bucket: process.env.R2_BUCKET_NAME!,
-      Key: reportPath(key),
-      Body: JSON.stringify(report),
-      ContentType: 'application/json',
-    })
-  );
+export const getReport = async (key: string) => (await readReport(key)).report;
+
+const isWriteConflict = (error: unknown) =>
+  [409, 412, 429].includes((error as S3ServiceException).$metadata?.httpStatusCode ?? 0);
+
+export async function updateReport(key: string, change: (current: Report | null) => Report | null) {
+  for (let attempt = 1; ; attempt++) {
+    const { report, etag } = await readReport(key);
+    const next = change(report);
+    if (!next) return null;
+
+    try {
+      await r2Client.send(
+        new PutObjectCommand({
+          Bucket: process.env.R2_BUCKET_NAME!,
+          Key: reportPath(key),
+          Body: JSON.stringify(next),
+          ContentType: 'application/json',
+          ...(etag ? { IfMatch: etag } : { IfNoneMatch: '*' }),
+        })
+      );
+      return next;
+    } catch (error) {
+      if (attempt === MAX_WRITE_ATTEMPTS || !isWriteConflict(error)) throw error;
+      await setTimeout(Math.random() * 100 * attempt);
+    }
+  }
 }
 
 export function parseImageLink(link: string): string | null {

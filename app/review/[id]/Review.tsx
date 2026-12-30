@@ -10,6 +10,7 @@ interface ReviewProps {
   name: string;
   state: ImageState;
   restoreTo: ImageState;
+  decided: boolean;
   isChild: boolean;
   reason: string;
   note: string;
@@ -21,7 +22,7 @@ const quietButton = 'bg-white/10 hover:bg-white/20';
 export default function Review(props: ReviewProps) {
   const [state, setState] = useState(props.state);
   const [restoreTo, setRestoreTo] = useState(props.restoreTo);
-  const [decided, setDecided] = useState(props.state === 'removed');
+  const [decided, setDecided] = useState(props.decided);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 

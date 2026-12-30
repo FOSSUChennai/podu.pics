@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import { NextRequest } from 'next/server';
 import r2Client, { findImage } from '@/lib/r2-client';
 import { getReport, reviewToken } from '@/lib/reports';
 import { GET as getImage } from '@/app/[id]/route';
 import { POST as report } from '@/app/api/report/route';
+import ReviewPage from '@/app/review/[id]/page';
 import { GET as getReviewImage, POST as review } from '@/app/api/review/[id]/route';
 
 const KEY = 'aB3xK9mQ2z';
@@ -34,7 +36,8 @@ beforeEach(() => {
     return new Response(null, { status: emailStatus });
   });
   mock.method(r2Client, 'send', async (command: { constructor: { name: string }; input: Record<string, string> }) => {
-    const { Key, Body, CopySource } = command.input;
+    const { Key, Body, CopySource, IfMatch, IfNoneMatch } = command.input;
+    const etag = (data?: Buffer) => data && createHash('md5').update(data).digest('hex');
     const missing = (name: string) => Object.assign(new Error(name), { name });
 
     switch (command.constructor.name) {
@@ -50,9 +53,13 @@ beforeEach(() => {
             transformToWebStream: () => new Blob([new Uint8Array(data)]).stream(),
           },
           ContentLength: data.length,
+          ETag: etag(data),
         };
       }
       case 'PutObjectCommand':
+        if ((IfNoneMatch && objects.has(Key)) || (IfMatch && IfMatch !== etag(objects.get(Key)))) {
+          throw Object.assign(missing('PreconditionFailed'), { $metadata: { httpStatusCode: 412 } });
+        }
         objects.set(Key, Buffer.from(Body));
         return {};
       case 'CopyObjectCommand':
@@ -145,10 +152,70 @@ test('does not report success when the email fails, and a retry sends it', async
   emailStatus = 500;
   assert.equal((await send({ link: LINK, reason: 'child' })).status, 500);
   assert.equal(await findImage(KEY), 'held');
+  const saved = await getReport(KEY);
+  assert.equal(saved?.reason, 'child');
+  assert.equal(saved?.open, true);
+  assert.equal(saved?.emailed, false);
 
   emailStatus = 200;
-  assert.equal((await send({ link: LINK, reason: 'child' })).status, 200);
+  assert.equal((await send({ link: LINK, reason: 'other' })).status, 200);
   assert.equal(emails.length, 1);
+  assert.equal(emails[0].subject, 'Reported: a child is being harmed');
+  assert.equal((await getReport(KEY))?.emailed, true);
+});
+
+test('emails again if an earlier attempt never finished', async () => {
+  await send({ link: LINK, reason: 'nudity' });
+  const saved = await getReport(KEY);
+  const unfinished = { ...saved, emailed: false, emailStartedAt: Date.now() - 61_000 };
+  objects.set(`reports/${KEY}.json`, Buffer.from(JSON.stringify(unfinished)));
+
+  await send({ link: LINK, reason: 'nudity' });
+  assert.equal(emails.length, 2);
+});
+
+test('counts every report and emails once when many arrive together', async () => {
+  const responses = await Promise.all(
+    Array.from({ length: 5 }, () => send({ link: LINK, reason: 'nudity' }))
+  );
+  assert.deepEqual(responses.map((res) => res.status), [200, 200, 200, 200, 200]);
+  assert.equal(emails.length, 1);
+  assert.equal((await getReport(KEY))?.count, 5);
+});
+
+test('undo keeps an earlier decision to keep the image', async () => {
+  await send({ link: LINK, reason: 'nudity' });
+  await move('live');
+  await send({ link: LINK, reason: 'child' });
+
+  for (const decision of ['live', 'removed']) {
+    await move(decision);
+    await move('live', reviewToken(KEY), true);
+    assert.equal((await getReport(KEY))?.kept, true, decision);
+  }
+  const res = await send({ link: LINK, reason: 'child' });
+  assert.deepEqual(await res.json(), { success: true, hidden: false });
+});
+
+test('opening the review link again shows the decision and can still undo it', async () => {
+  const open = async () => {
+    const page = await ReviewPage({
+      params: Promise.resolve({ id: KEY }),
+      searchParams: Promise.resolve({ token: reviewToken(KEY) }),
+    });
+    const { decided, restoreTo } = page.props.children.props;
+    return { decided, restoreTo };
+  };
+
+  await send({ link: LINK, reason: 'child' });
+  assert.deepEqual(await open(), { decided: false, restoreTo: 'held' });
+  await move('live');
+  assert.deepEqual(await open(), { decided: true, restoreTo: 'held' });
+  await move('held', reviewToken(KEY), true);
+  assert.deepEqual(await open(), { decided: false, restoreTo: 'held' });
+  await move('live');
+  await send({ link: LINK, reason: 'other' });
+  assert.deepEqual(await open(), { decided: false, restoreTo: 'live' });
 });
 
 test('takes an image down and brings it back', async () => {

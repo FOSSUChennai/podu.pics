@@ -5,9 +5,11 @@ import { formatReportTime, reviewToken, type Report } from '@/lib/reports';
 const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 
 export async function sendReportEmail(key: string, report: Report, state: ImageState) {
-  const { RESEND_API_KEY, REPORT_EMAIL_FROM, REPORT_EMAIL_TO } = process.env;
-  if (!RESEND_API_KEY || !REPORT_EMAIL_FROM || !REPORT_EMAIL_TO) {
-    throw new Error('RESEND_API_KEY, REPORT_EMAIL_FROM and REPORT_EMAIL_TO must be set');
+  const { EMAIL_ACCOUNT_ID, EMAIL_API_TOKEN, REPORT_EMAIL_FROM, REPORT_EMAIL_TO } = process.env;
+  if (!EMAIL_ACCOUNT_ID || !EMAIL_API_TOKEN || !REPORT_EMAIL_FROM || !REPORT_EMAIL_TO) {
+    throw new Error(
+      'EMAIL_ACCOUNT_ID, EMAIL_API_TOKEN, REPORT_EMAIL_FROM and REPORT_EMAIL_TO must be set',
+    );
   }
 
   const subject = `Reported: ${REASONS[report.reason].toLowerCase()}`;
@@ -27,11 +29,12 @@ ${lines.map((line) => `<p>${escapeHtml(line)}</p>`).join('\n')}
 <p style="font-size:14px;color:#666">${warning}</p>
 </div>`;
 
-  const response = await fetch('https://api.resend.com/emails', {
+  const sendUrl = `https://api.cloudflare.com/client/v4/accounts/${EMAIL_ACCOUNT_ID}/email/sending/send`;
+  const response = await fetch(sendUrl, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+    headers: { Authorization: `Bearer ${EMAIL_API_TOKEN}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      from: REPORT_EMAIL_FROM,
+      from: { address: REPORT_EMAIL_FROM, name: 'podu.pics' },
       to: REPORT_EMAIL_TO.split(',').map((address) => address.trim()),
       subject,
       html,
@@ -42,5 +45,10 @@ ${lines.map((line) => `<p>${escapeHtml(line)}</p>`).join('\n')}
 
   if (!response.ok) {
     throw new Error(`Report email failed: ${response.status} ${await response.text()}`);
+  }
+
+  const { result } = await response.json();
+  if (!result.delivered.length && !result.queued.length) {
+    throw new Error(`Report email reached nobody: ${JSON.stringify(result)}`);
   }
 }

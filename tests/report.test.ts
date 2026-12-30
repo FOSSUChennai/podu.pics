@@ -14,26 +14,35 @@ const LINK = `podu.pics/${KEY}`;
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
 
 let objects: Map<string, Buffer>;
-let emails: { subject: string; html: string; text: string; to: string[] }[];
+type Email = { from: { address: string }; subject: string; html: string; text: string; to: string[] };
+let emails: Email[];
 let emailStatus: number;
+let bounced: boolean;
 
 beforeEach(() => {
   Object.assign(process.env, {
     R2_BUCKET_NAME: 'bucket',
     NEXT_PUBLIC_APP_URL: 'https://www.podu.pics',
     REPORT_SECRET: 'test',
-    RESEND_API_KEY: 'test',
+    EMAIL_ACCOUNT_ID: 'mail-account',
+    EMAIL_API_TOKEN: 'mail-token',
     REPORT_EMAIL_FROM: 'reports@example.com',
     REPORT_EMAIL_TO: 'one@example.com, two@example.com',
   });
   objects = new Map([[KEY, PNG]]);
   emails = [];
+  bounced = false;
   emailStatus = 200;
 
   mock.method(console, 'error', () => {});
-  mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
-    if (emailStatus === 200) emails.push(JSON.parse(String(init.body)));
-    return new Response(null, { status: emailStatus });
+  mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(url, 'https://api.cloudflare.com/client/v4/accounts/mail-account/email/sending/send');
+    assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer mail-token');
+    if (emailStatus !== 200) return new Response(null, { status: emailStatus });
+
+    const email: Email = JSON.parse(String(init.body));
+    if (!bounced) emails.push(email);
+    return Response.json({ result: { delivered: [], queued: bounced ? [] : email.to } });
   });
   mock.method(r2Client, 'send', async (command: { constructor: { name: string }; input: Record<string, string> }) => {
     const { Key, Body, CopySource, IfMatch, IfNoneMatch } = command.input;
@@ -113,6 +122,7 @@ test('emails once while a report is open and keeps the image up', async () => {
   await send({ link: LINK, reason: 'violence' });
 
   assert.equal(emails.length, 1);
+  assert.equal(emails[0].from.address, 'reports@example.com');
   assert.deepEqual(emails[0].to, ['one@example.com', 'two@example.com']);
   assert.equal(emails[0].subject, 'Reported: nudity or sexual content');
   assert.ok(emails[0].text.includes(`https://www.podu.pics/review/${KEY}?token=${reviewToken(KEY)}`));
@@ -162,6 +172,12 @@ test('does not report success when the email fails, and a retry sends it', async
   assert.equal(emails.length, 1);
   assert.equal(emails[0].subject, 'Reported: a child is being harmed');
   assert.equal((await getReport(KEY))?.emailed, true);
+});
+
+test('treats an email that reached nobody as failed', async () => {
+  bounced = true;
+  assert.equal((await send({ link: LINK, reason: 'child' })).status, 500);
+  assert.equal((await getReport(KEY))?.emailed, false);
 });
 
 test('emails again if an earlier attempt never finished', async () => {

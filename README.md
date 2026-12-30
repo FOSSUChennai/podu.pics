@@ -58,7 +58,8 @@ You'll need a Cloudflare R2 bucket (S3-compatible) — the free tier is enough f
 
 To receive reports from the **Report an image** page:
 
-- Create a [Resend](https://resend.com) account, verify your domain, and set `RESEND_API_KEY`, `REPORT_EMAIL_FROM` and `REPORT_EMAIL_TO` (separate several addresses with commas).
+- Emails go out through [Cloudflare Email Sending](https://developers.cloudflare.com/email-service/), which is free when every recipient is a verified destination address. In the Cloudflare account that holds your domain, turn on Email Sending for the domain, then add and verify each recipient as a destination address. If one of them isn't verified, nobody gets the email.
+- Set `EMAIL_ACCOUNT_ID` to that account's ID, `EMAIL_API_TOKEN` to an API token with the **Email Sending: Edit** permission, `REPORT_EMAIL_FROM` to an address on your domain, and `REPORT_EMAIL_TO` to the recipients (separate several addresses with commas).
 - Set `REPORT_SECRET` to a long random string, for example from `openssl rand -base64 32`. It signs the review links, so changing it breaks the ones already sent.
 - Images that are taken down move to `temp/`. Delete them after a day with a lifecycle rule:
 

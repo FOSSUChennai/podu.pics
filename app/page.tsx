@@ -1,7 +1,7 @@
 'use client';
 
 import Dither from "@/components/Dither";
-import { Image, Star, Check, Copy } from "@phosphor-icons/react";
+import { Image, Star, Check, Copy, Clipboard } from "@phosphor-icons/react";
 import { useState, useEffect } from "react";
 import toast, { Toaster } from 'react-hot-toast';
 import Link from "next/link";
@@ -18,6 +18,7 @@ export default function Home() {
   const [uploading, setUploading] = useState(false);
   const [uploadedUrl, setUploadedUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [pasteNote, setPasteNote] = useState<string | null>(null);
 
   useEffect(() => {
     fetch('https://api.github.com/repos/FOSSUChennai/podu.pics')
@@ -37,9 +38,9 @@ export default function Home() {
     }
   };
 
-  const uploadFile = async (file: File) => {
+  const uploadFile = async (file: Blob) => {
     setUploading(true);
-    setUploadedUrl(null);
+    setCopied(false);
 
     try {
       const head = await file.slice(0, HEAD_SIZE).arrayBuffer();
@@ -99,6 +100,68 @@ export default function Home() {
     }
   };
 
+  useEffect(() => {
+    const handlePaste = (e: ClipboardEvent) => {
+      if (uploading) return;
+      e.preventDefault();
+
+      const file = e.clipboardData?.files[0];
+      if (file) {
+        uploadFile(file);
+      } else {
+        toast.error('No image to paste. Copy an image first.');
+      }
+    };
+
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+  });
+
+  useEffect(() => {
+    if (!pasteNote) return;
+    const timer = setTimeout(() => setPasteNote(null), 2000);
+    return () => clearTimeout(timer);
+  }, [pasteNote]);
+
+  const isPasteBlocked = async () => {
+    try {
+      const { state } = await navigator.permissions.query({ name: 'clipboard-read' as PermissionName });
+      return state === 'denied';
+    } catch {
+      return false;
+    }
+  };
+
+  const pasteImage = async () => {
+    if (!navigator.clipboard?.read) {
+      setPasteNote('Blocked by your browser');
+      return;
+    }
+
+    let image: Blob | undefined;
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find(t => t.startsWith('image/'));
+        if (type) {
+          image = await item.getType(type);
+          break;
+        }
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'NotAllowedError') {
+        if (await isPasteBlocked()) setPasteNote('Blocked by your browser');
+        return;
+      }
+      console.error('Failed to read clipboard:', err);
+    }
+
+    if (image) {
+      uploadFile(image);
+    } else {
+      setPasteNote('No image copied');
+    }
+  };
+
   const copyToClipboard = async () => {
     if (uploadedUrl) {
       await navigator.clipboard.writeText(uploadedUrl);
@@ -154,7 +217,7 @@ export default function Home() {
 
         <div className="w-[90%] max-w-2xl bg-white/10 backdrop-blur-xl rounded-[32px] shadow-2xl p-4 border border-white/20 pointer-events-auto">
 
-          {uploadedUrl ? (
+          {uploadedUrl && !uploading ? (
             <div className="flex flex-col items-center gap-6 min-h-[200px] md:min-h-[300px] justify-center ">
               <div className="flex items-center justify-center w-16 h-16 bg-green-500/20 rounded-full">
                 <Check size={32} weight="bold" className="text-green-400" />
@@ -198,6 +261,7 @@ export default function Home() {
               </button>
             </div>
           ) : (
+            <>
             <form
               onDragEnter={handleDrag}
               onDragLeave={handleDrag}
@@ -247,6 +311,7 @@ export default function Home() {
                           {dragActive ? 'Drop your image here' : 'turn your imgs into links'}
                         </p>
                         <p className="text-sm text-white/70">
+                          <span className="hidden pointer-fine:inline">Drop, click or paste. </span>
                           PNG, JPG, GIF up to 10MB
                         </p>
                       </div>
@@ -255,6 +320,20 @@ export default function Home() {
                 </div>
               </label>
             </form>
+
+            <button
+              type="button"
+              onClick={pasteImage}
+              disabled={uploading}
+              aria-live="polite"
+              className="hidden pointer-coarse:flex w-full h-12 mt-3 items-center justify-center bg-black/30 active:bg-black/45 rounded-2xl text-white font-medium transition duration-120 ease-out active:scale-97 motion-reduce:active:scale-100 disabled:opacity-50 disabled:pointer-events-none"
+            >
+              <span key={pasteNote} className="flex items-center gap-2 transition-opacity duration-150 starting:opacity-0 motion-reduce:transition-none">
+                {!pasteNote && <Clipboard size={20} />}
+                {pasteNote ?? 'Paste image'}
+              </span>
+            </button>
+            </>
           )}
         </div>
       </div>

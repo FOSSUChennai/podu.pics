@@ -29,13 +29,20 @@ ${lines.map((line) => `<p>${escapeHtml(line)}</p>`).join('\n')}
 <p style="font-size:14px;color:#666">${warning}</p>
 </div>`;
 
+  const recipients = REPORT_EMAIL_TO.split(',')
+    .map((address) => address.trim())
+    .filter(Boolean);
+  if (recipients.length === 0) {
+    throw new Error('REPORT_EMAIL_TO must contain at least one recipient address');
+  }
+
   const sendUrl = `https://api.cloudflare.com/client/v4/accounts/${EMAIL_ACCOUNT_ID}/email/sending/send`;
   const response = await fetch(sendUrl, {
     method: 'POST',
     headers: { Authorization: `Bearer ${EMAIL_API_TOKEN}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       from: { address: REPORT_EMAIL_FROM, name: 'podu.pics' },
-      to: REPORT_EMAIL_TO.split(',').map((address) => address.trim()),
+      to: recipients,
       subject,
       html,
       text: [...lines, reviewUrl, warning].join('\n\n'),

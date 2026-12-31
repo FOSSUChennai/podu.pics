@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { afterEach, mock, test } from 'node:test';
 import { detectImageType } from '@/lib/image-types';
-import r2Client from '@/lib/r2-client';
-import { GET } from '@/app/[id]/route';
+import r2Client, { findImage } from '@/lib/r2-client';
+import { GET, HEAD } from '@/app/[id]/route';
+import { GET as getFossTools } from '@/app/api/foss-tools/route';
 
 afterEach(() => mock.restoreAll());
 
@@ -78,4 +79,84 @@ test('returns 404 when the image does not exist', async () => {
     throw new Error('NoSuchKey');
   });
   assert.equal((await getImage()).status, 404);
+});
+
+test('handles HEAD via 12-byte range check while validating magic bytes', async () => {
+  const fullLength = 4096;
+  let requestedRange: string | undefined;
+
+  mock.method(r2Client, 'send', async (cmd: { input: { Range?: string } }) => {
+    requestedRange = cmd.input.Range;
+    return {
+      Body: {
+        transformToWebStream: () => new Blob([new Uint8Array(PNG.subarray(0, 12))]).stream(),
+      },
+      ContentLength: 12,
+      ContentRange: `bytes 0-11/${fullLength}`,
+      ETag: '"abc123"',
+    };
+  });
+
+  const res = await HEAD(new Request('http://localhost/', { method: 'HEAD' }), {
+    params: Promise.resolve({ id: 'abcdefghij' }),
+  });
+
+  assert.equal(requestedRange, 'bytes=0-11');
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'image/png');
+  assert.equal(res.headers.get('content-length'), String(fullLength));
+  assert.equal(res.headers.get('etag'), '"abc123"');
+  assert.equal((await res.arrayBuffer()).byteLength, 0);
+});
+
+test('returns 404 on HEAD when range is unsatisfiable or payload is not an image', async () => {
+  mock.method(r2Client, 'send', async () => {
+    throw Object.assign(new Error('InvalidRange'), {
+      name: 'InvalidRange',
+      $metadata: { httpStatusCode: 416 },
+    });
+  });
+
+  const res = await HEAD(new Request('http://localhost/', { method: 'HEAD' }), {
+    params: Promise.resolve({ id: 'abcdefghij' }),
+  });
+  assert.equal(res.status, 404);
+});
+
+test('returns 304 Not Modified when If-None-Match matches ETag', async () => {
+  mock.method(r2Client, 'send', async () => ({
+    Body: { transformToWebStream: () => new Blob([new Uint8Array(PNG)]).stream() },
+    ContentLength: PNG.length,
+    ETag: '"deadbeef"',
+  }));
+
+  for (const header of ['"deadbeef"', 'W/"deadbeef"', '"other", "deadbeef"', '*']) {
+    const res = await GET(
+      new Request('http://localhost/', { headers: { 'if-none-match': header } }),
+      { params: Promise.resolve({ id: 'abcdefghij' }) }
+    );
+    assert.equal(res.status, 304, header);
+    assert.equal(res.headers.get('etag'), '"deadbeef"');
+    assert.equal(res.headers.get('content-length'), null);
+    assert.equal((await res.arrayBuffer()).byteLength, 0);
+  }
+});
+
+test('findImage fast-paths live objects with a single HeadObject call', async () => {
+  const checkedKeys: string[] = [];
+  mock.method(r2Client, 'send', async (cmd: { input: { Key: string } }) => {
+    checkedKeys.push(cmd.input.Key);
+    return {};
+  });
+
+  assert.equal(await findImage('abcdefghij'), 'live');
+  assert.deepEqual(checkedKeys, ['abcdefghij']);
+});
+
+test('foss-tools route returns cached tool list without sync disk errors', async () => {
+  const res = await getFossTools();
+  assert.equal(res.status, 200);
+  assert.ok(res.headers.get('cache-control')?.includes('s-maxage=3600'));
+  const data = await res.json();
+  assert.ok(Array.isArray(data.tools) && data.tools.length > 0);
 });

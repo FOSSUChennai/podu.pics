@@ -61,11 +61,12 @@ export async function generatePresignedUpload(
   };
 }
 
-export async function getFromR2(key: string) {
+export async function getFromR2(key: string, options?: { range?: string }) {
   const response = await r2Client.send(
     new GetObjectCommand({
       Bucket: process.env.R2_BUCKET_NAME!,
       Key: key,
+      ...(options?.range ? { Range: options.range } : {}),
     })
   );
 
@@ -73,7 +74,15 @@ export async function getFromR2(key: string) {
     throw new Error('Image not found');
   }
 
-  return { body: response.Body.transformToWebStream(), size: response.ContentLength };
+  // Content-Range (e.g. "bytes 0-11/5016") preserves total size on ranged HEAD checks.
+  const totalFromRange = response.ContentRange?.match(/\/(\d+)$/)?.[1];
+  const size = totalFromRange ? Number(totalFromRange) : response.ContentLength;
+
+  return {
+    body: response.Body.transformToWebStream(),
+    size,
+    etag: response.ETag,
+  };
 }
 
 async function exists(path: string) {
@@ -86,10 +95,16 @@ async function exists(path: string) {
   }
 }
 
+const FALLBACK_STATES: ImageState[] = ['held', 'removed'];
+
 export async function findImage(key: string): Promise<ImageState | null> {
-  const states = Object.keys(PREFIXES) as ImageState[];
-  const found = await Promise.all(states.map((state) => exists(imagePath(key, state))));
-  return states[found.indexOf(true)] ?? null;
+  // Fast-path live objects to avoid 2 extra R2 HeadObject requests on the common path.
+  if (await exists(imagePath(key, 'live'))) return 'live';
+
+  const found = await Promise.all(
+    FALLBACK_STATES.map((state) => exists(imagePath(key, state)))
+  );
+  return FALLBACK_STATES[found.indexOf(true)] ?? null;
 }
 
 export async function moveImage(key: string, from: ImageState, to: ImageState) {

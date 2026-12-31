@@ -33,8 +33,45 @@ function streamFrom(head: Uint8Array, reader: ReadableStreamDefaultReader<Uint8A
   });
 }
 
-export async function imageResponse(key: string, cacheControl: string) {
-  const { body, size } = await getFromR2(key);
+export interface ImageResponseOptions {
+  headOnly?: boolean;
+  ifNoneMatch?: string | null;
+}
+
+const normalizeEtag = (tag: string) =>
+  tag.trim().replace(/^W\//i, '').replace(/^"(.*)"$/, '$1');
+
+function etagMatches(ifNoneMatch: string | null | undefined, etag?: string) {
+  if (!ifNoneMatch || !etag) return false;
+  if (ifNoneMatch.trim() === '*') return true;
+  const target = normalizeEtag(etag);
+  return ifNoneMatch.split(',').some((candidate) => normalizeEtag(candidate) === target);
+}
+
+const isRangeNotSatisfiable = (error: unknown) =>
+  (error as { $metadata?: { httpStatusCode?: number }; name?: string })?.$metadata?.httpStatusCode === 416 ||
+  (error as { name?: string })?.name === 'InvalidRange';
+
+export async function imageResponse(
+  key: string,
+  cacheControl: string,
+  options?: ImageResponseOptions
+) {
+  const headOnly = options?.headOnly === true;
+  let object;
+  try {
+    object = await getFromR2(
+      key,
+      headOnly ? { range: `bytes=0-${HEAD_SIZE - 1}` } : undefined
+    );
+  } catch (error) {
+    if (headOnly && isRangeNotSatisfiable(error)) {
+      return NextResponse.json({ error: 'Image not found' }, { status: 404 });
+    }
+    throw error;
+  }
+
+  const { body, size, etag } = object;
   const reader = body.getReader();
   const head = await readHead(reader);
   const contentType = detectImageType(head);
@@ -49,8 +86,22 @@ export async function imageResponse(key: string, cacheControl: string) {
     'Cache-Control': cacheControl,
     'X-Content-Type-Options': 'nosniff',
   });
+  if (etag) {
+    headers.set('ETag', etag);
+  }
+
+  if (etagMatches(options?.ifNoneMatch, etag)) {
+    await reader.cancel();
+    return new NextResponse(null, { status: 304, headers });
+  }
+
   if (size !== undefined) {
     headers.set('Content-Length', String(size));
+  }
+
+  if (headOnly) {
+    await reader.cancel();
+    return new NextResponse(null, { status: 200, headers });
   }
 
   return new NextResponse(streamFrom(head, reader), { headers });

@@ -26,7 +26,7 @@ export default function Review(props: ReviewProps) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  const url = `/api/review/${props.id}?token=${props.token}`;
+  const imageUrl = `/api/review/${props.id}?token=${props.token}`;
 
   const move = async (to: ImageState, isDecision: boolean) => {
     if (saving) return;
@@ -34,9 +34,12 @@ export default function Review(props: ReviewProps) {
     setError('');
 
     try {
-      const response = await fetch(url, {
+      const response = await fetch(`/api/review/${props.id}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-review-token': props.token,
+        },
         body: JSON.stringify({ to, undo: !isDecision }),
       });
 
@@ -77,7 +80,7 @@ export default function Review(props: ReviewProps) {
       <main className="w-full max-w-[640px] flex flex-col gap-6">
         <h1 className={titleClass}>{state === 'removed' ? 'Taken down' : 'Kept'}</h1>
         <div className={state === 'removed' ? 'opacity-20' : ''}>
-          <CoveredImage key="decided" src={url} canReveal={false} />
+          <CoveredImage key="decided" src={imageUrl} canReveal={false} />
         </div>
         <p role="status" className="text-white/80">
           {state === 'removed'
@@ -94,7 +97,7 @@ export default function Review(props: ReviewProps) {
     <main className="w-full max-w-[1096px] grid content-start md:content-stretch md:grid-cols-[minmax(0,640px)_minmax(0,400px)] md:grid-rows-[1fr_auto_auto_1fr] gap-x-14 gap-y-6 md:gap-y-8">
       <h1 className={`${titleClass} md:col-start-2 md:row-start-2`}>Should this stay?</h1>
       <div className="md:col-start-1 md:row-start-1 md:row-span-4 md:self-center">
-        <CoveredImage src={url} />
+        <CoveredImage src={imageUrl} />
       </div>
       <div className="flex flex-col gap-6 md:gap-8 md:col-start-2 md:row-start-3">
         <div className="flex flex-col gap-2 text-white/75 break-words">

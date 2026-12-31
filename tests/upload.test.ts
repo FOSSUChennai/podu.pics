@@ -41,3 +41,16 @@ test('rejects missing, invalid and oversized sizes', async () => {
     assert.equal(res.status, 400, String(size));
   }
 });
+
+test('rejects malformed or non-object request bodies with 400', async () => {
+  const { POST } = await import('@/app/api/upload/route');
+  for (const rawBody of ['', '{', 'null', '[]']) {
+    const res = await POST(
+      new NextRequest('http://localhost/api/upload', {
+        method: 'POST',
+        body: rawBody,
+      })
+    );
+    assert.equal(res.status, 400, rawBody);
+  }
+});

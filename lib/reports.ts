@@ -25,7 +25,8 @@ async function readReport(key: string): Promise<{ report: Report | null; etag?: 
     const { Body, ETag } = await r2Client.send(
       new GetObjectCommand({ Bucket: process.env.R2_BUCKET_NAME!, Key: reportPath(key) })
     );
-    return { report: Body ? JSON.parse(await Body.transformToString()) : null, etag: ETag };
+    const raw = Body ? await Body.transformToString() : '';
+    return { report: raw ? JSON.parse(raw) : null, etag: ETag };
   } catch (error) {
     if ((error as Error).name === 'NoSuchKey') return { report: null };
     throw error;

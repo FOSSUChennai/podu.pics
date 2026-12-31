@@ -71,9 +71,12 @@ beforeEach(() => {
         }
         objects.set(Key, Buffer.from(Body));
         return {};
-      case 'CopyObjectCommand':
-        objects.set(Key, objects.get(CopySource.replace('bucket/', ''))!);
+      case 'CopyObjectCommand': {
+        const source = objects.get(CopySource.replace('bucket/', ''));
+        if (!source) throw missing('NoSuchKey');
+        objects.set(Key, source);
         return {};
+      }
       case 'DeleteObjectCommand':
         objects.delete(Key);
         return {};
@@ -277,4 +280,59 @@ test('needs the right token to see or change an image', async () => {
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('cache-control'), 'private, no-store');
   assert.equal((await move('elsewhere')).status, 400);
+
+  const viaHeader = await review(
+    new NextRequest(`http://localhost/api/review/${KEY}`, {
+      method: 'POST',
+      headers: { 'x-review-token': reviewToken(KEY) },
+      body: JSON.stringify({ to: 'live', undo: false }),
+    }),
+    context
+  );
+  assert.equal(viaHeader.status, 200);
+  assert.equal(await findImage(KEY), 'live');
+});
+
+test('converges cleanly when moderation actions race on moving the image', async () => {
+  await send({ link: LINK, reason: 'nudity' });
+
+  // Two concurrent takedowns see 'live' before either deletes it; the second hits NoSuchKey.
+  const responses = await Promise.all([move('removed'), move('removed')]);
+  assert.deepEqual(
+    responses.map((res) => res.status),
+    [200, 200]
+  );
+  assert.equal(await findImage(KEY), 'removed');
+
+  // If moved from live -> held mid-request (e.g. a concurrent child report), takedown still moves held -> removed.
+  objects.clear();
+  objects.set(`held/${KEY}`, PNG);
+  const delegate = r2Client.send.bind(r2Client) as (command: unknown) => Promise<unknown>;
+  let injectedStaleState = false;
+  mock.method(r2Client, 'send', async (cmd: { constructor: { name: string }; input: Record<string, string> }) => {
+    if (!injectedStaleState && cmd.constructor.name === 'HeadObjectCommand' && cmd.input.Key === KEY) {
+      injectedStaleState = true;
+      return {};
+    }
+    return delegate(cmd);
+  });
+  assert.equal((await move('removed')).status, 200);
+  assert.equal(await findImage(KEY), 'removed');
+
+  // If deleted concurrently before copy runs, returns 404 instead of 500.
+  objects.delete(`temp/${KEY}`);
+  injectedStaleState = false;
+  assert.equal((await move('removed')).status, 404);
+});
+
+test('ignores empty report objects and filters blank email recipients', async () => {
+  objects.set(`reports/${KEY}.json`, Buffer.alloc(0));
+  assert.equal(await getReport(KEY), null);
+
+  process.env.REPORT_EMAIL_TO = 'one@example.com, , two@example.com, ';
+  assert.equal((await send({ link: LINK, reason: 'other' })).status, 200);
+  assert.deepEqual(emails[0].to, ['one@example.com', 'two@example.com']);
+
+  process.env.REPORT_EMAIL_TO = ' , ';
+  assert.equal((await send({ link: LINK, reason: 'child' })).status, 500);
 });

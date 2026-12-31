@@ -38,3 +38,4 @@ Maintainers and self-hosters deploying `podu.pics` should ensure:
 2. **Lifecycle expiration:** Configure an R2 lifecycle rule expiring `temp/` objects automatically (see [README.md](./README.md)).
 3. **High-entropy signing secret:** Generate `REPORT_SECRET` with a CSPRNG (`openssl rand -base64 32`) and never reuse development secrets in production.
 4. **Edge rate limiting:** Apply edge rate-limiting / bot protection on `/api/upload` and `/api/report`.
+5. **CDN & cache purging:** Live images are served with `Cache-Control: public, max-age=31536000, immutable`. When taking down or hiding an image, purge edge/CDN caches for `/<id>` so cached copies do not outlive moderation.
